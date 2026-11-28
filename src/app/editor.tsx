@@ -1,36 +1,42 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Glass, GlassButton, GradientButton } from '@/components/Glass';
-import { formatDate, formatTime, REPEAT_LABELS } from '@/lib/format';
+import { Background, Glass, GlassButton, GradientButton } from '@/components/Glass';
+import { PressableScale, Segmented } from '@/components/motion';
+import { formatStamp } from '@/lib/format';
 import { useStore } from '@/lib/store';
 import { COLOR_KEYS, font, swatchColor, theme } from '@/lib/theme';
-import type { ItemDraft, ItemKind, Repeat } from '@/lib/types';
-
-const REPEATS: Repeat[] = ['none', 'daily', 'weekly'];
+import type { ItemDraft, ItemKind } from '@/lib/types';
 
 const isEmpty = (d: ItemDraft) => !d.title.trim() && !d.body.trim();
 
-/** Next full hour from now, a sensible default for a new reminder. */
-function defaultReminder() {
-  const d = new Date();
-  d.setHours(d.getHours() + 1, 0, 0, 0);
-  return d.getTime();
-}
+const KINDS: { key: ItemKind; label: string; icon: (active: boolean) => ReactNode }[] = [
+  {
+    key: 'aviso',
+    label: 'Aviso',
+    icon: (active) => (
+      <Ionicons name="megaphone-outline" size={16} color={active ? theme.accent : theme.muted} />
+    ),
+  },
+  {
+    key: 'nota',
+    label: 'Nota',
+    icon: (active) => (
+      <Ionicons name="document-text-outline" size={16} color={active ? theme.accent : theme.muted} />
+    ),
+  },
+];
 
 export default function EditorScreen() {
   const insets = useSafeAreaInsets();
@@ -46,9 +52,6 @@ export default function EditorScreen() {
           body: existing.body,
           color: existing.color,
           pinned: existing.pinned,
-          done: existing.done,
-          remindAt: existing.remindAt,
-          repeat: existing.repeat,
         }
       : {
           kind: params.kind ?? 'nota',
@@ -56,9 +59,6 @@ export default function EditorScreen() {
           body: '',
           color: 'default',
           pinned: false,
-          done: false,
-          remindAt: params.kind === 'aviso' ? defaultReminder() : null,
-          repeat: 'none',
         },
   );
   const dirty = useRef(false);
@@ -85,23 +85,13 @@ export default function EditorScreen() {
     [existingId],
   );
 
-  const save = async () => {
+  const save = () => {
     if (isEmpty(draft)) {
       Alert.alert('Vazio', 'Escreva um título ou um texto.');
       return;
     }
-    if (
-      draft.kind === 'aviso' &&
-      !draft.done &&
-      draft.repeat === 'none' &&
-      draft.remindAt != null &&
-      draft.remindAt <= Date.now()
-    ) {
-      Alert.alert('Horário no passado', 'Escolha uma data e hora futuras para receber o aviso.');
-      return;
-    }
     skipAutoSave.current = true;
-    await saveItem(existing?.id, draft);
+    saveItem(existing?.id, draft);
     router.back();
   };
 
@@ -116,55 +106,31 @@ export default function EditorScreen() {
       {
         text: 'Excluir',
         style: 'destructive',
-        onPress: async () => {
+        onPress: () => {
           skipAutoSave.current = true;
-          await deleteItem(existing.id);
+          deleteItem(existing.id);
           router.back();
         },
       },
     ]);
   };
 
-  const current = () => new Date(draftRef.current.remindAt ?? defaultReminder());
+  const setKind = (kind: ItemKind) => update({ kind });
 
-  /** Changes the day, keeping the chosen time. */
-  const pickDate = () => {
-    const base = current();
-    DateTimePickerAndroid.open({
-      value: base,
-      mode: 'date',
-      minimumDate: draft.repeat === 'none' ? new Date() : undefined,
-      onValueChange: (_e, date) => {
-        const d = new Date(base);
-        d.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
-        update({ remindAt: d.getTime(), done: false });
-      },
-    });
-  };
+  // Focus a new item's title only after the screen transition, so the keyboard doesn't fight the animation.
+  const titleRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const isNew = !existing;
+  useEffect(() => {
+    if (!isNew) return;
+    const t = setTimeout(() => titleRef.current?.focus(), 380);
+    return () => clearTimeout(t);
+  }, [isNew]);
 
-  /** Changes the time, keeping the chosen day. */
-  const pickTime = () => {
-    const base = current();
-    DateTimePickerAndroid.open({
-      value: base,
-      mode: 'time',
-      is24Hour: true,
-      onValueChange: (_e, time) => {
-        const d = new Date(base);
-        d.setHours(time.getHours(), time.getMinutes(), 0, 0);
-        update({ remindAt: d.getTime(), done: false });
-      },
-    });
-  };
-
-  const setKind = (kind: ItemKind) =>
-    update({ kind, remindAt: kind === 'aviso' ? (draft.remindAt ?? defaultReminder()) : draft.remindAt });
-
-  const reminder = draft.remindAt != null ? new Date(draft.remindAt) : null;
   const tint = draft.color === 'default' ? undefined : theme.notes[draft.color];
 
   return (
     <KeyboardAvoidingView style={styles.flex} behavior="height">
+      <Background />
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <GlassButton icon="chevron-back" label="Voltar" onPress={() => router.back()} />
         <Text style={styles.headerTitle} numberOfLines={1}>
@@ -184,68 +150,7 @@ export default function EditorScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
         keyboardShouldPersistTaps="handled"
       >
-        <Glass strong style={styles.segment}>
-          {(['nota', 'aviso'] as ItemKind[]).map((k) => {
-            const active = draft.kind === k;
-            return (
-              <Pressable key={k} onPress={() => setKind(k)} style={styles.flex}>
-                <View style={[styles.segmentItem, active && styles.segmentActive]}>
-                  <Ionicons
-                    name={k === 'aviso' ? 'alarm-outline' : 'document-text-outline'}
-                    size={16}
-                    color={active ? theme.text : theme.muted}
-                  />
-                  <Text style={[styles.segmentText, active && { color: theme.text }]}>
-                    {k === 'aviso' ? 'Aviso' : 'Nota'}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })}
-        </Glass>
-
-        {draft.kind === 'aviso' && (
-          <Glass strong style={styles.alarm}>
-            <Pressable onPress={pickTime} style={styles.alarmTimeWrap}>
-              <Text style={styles.alarmTime}>{reminder ? formatTime(reminder) : '--:--'}</Text>
-              <Text style={styles.hint}>Toque para mudar o horário</Text>
-            </Pressable>
-            {draft.repeat !== 'daily' && (
-              <Pressable onPress={pickDate}>
-                <View style={styles.dateChip}>
-                  <Ionicons name="calendar-outline" size={16} color={theme.accent} />
-                  <Text style={styles.dateChipText}>
-                    {reminder
-                      ? draft.repeat === 'weekly'
-                        ? `Toda ${formatDate(reminder).split(',')[0]}`
-                        : formatDate(reminder)
-                      : 'Escolher dia'}
-                  </Text>
-                  <Ionicons name="chevron-down" size={14} color={theme.muted} />
-                </View>
-              </Pressable>
-            )}
-            <View style={styles.repeatRow}>
-              {REPEATS.map((r) => {
-                const active = draft.repeat === r;
-                return (
-                  <Pressable key={r} onPress={() => update({ repeat: r })} style={styles.flex}>
-                    <View style={[styles.repeatChip, active && styles.repeatActive]}>
-                      <Text style={[styles.repeatText, active && { color: theme.accentText }]}>
-                        {REPEAT_LABELS[r]}
-                      </Text>
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-            {draft.done && (
-              <Pressable onPress={() => update({ done: false })}>
-                <Text style={styles.reactivate}>Concluído · toque para reativar</Text>
-              </Pressable>
-            )}
-          </Glass>
-        )}
+        <Segmented options={KINDS} value={draft.kind} onChange={setKind} height={52} />
 
         <Glass strong tint={tint} style={styles.note}>
           <TextInput
@@ -254,7 +159,7 @@ export default function EditorScreen() {
             placeholder="Título"
             placeholderTextColor={theme.faint}
             style={styles.title}
-            autoFocus={!existing}
+            ref={titleRef}
             multiline
           />
           <TextInput
@@ -272,14 +177,28 @@ export default function EditorScreen() {
           {COLOR_KEYS.map((c) => {
             const active = draft.color === c;
             return (
-              <Pressable key={c} onPress={() => update({ color: c })} accessibilityLabel={`Cor ${c}`}>
+              <PressableScale
+                key={c}
+                onPress={() => update({ color: c })}
+                accessibilityLabel={`Cor ${c}`}
+                scaleTo={0.85}
+              >
                 <View style={[styles.swatchRing, active && styles.swatchRingActive]}>
                   <View style={[styles.swatch, { backgroundColor: swatchColor(c) }]} />
                 </View>
-              </Pressable>
+              </PressableScale>
             );
           })}
         </Glass>
+
+        {existing && (
+          <Text style={styles.stamp}>
+            Criado {formatStamp(existing.createdAt).toLowerCase()}
+            {existing.updatedAt - existing.createdAt > 60_000
+              ? ` · editado ${formatStamp(existing.updatedAt).toLowerCase()}`
+              : ''}
+          </Text>
+        )}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -290,46 +209,17 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingBottom: 10 },
   headerTitle: { flex: 1, fontFamily: font.bold, fontSize: 18, color: theme.text },
   content: { padding: 18, gap: 14, flexGrow: 1 },
-  segment: { flexDirection: 'row', padding: 5, borderRadius: 999 },
-  segmentItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 999,
-  },
-  segmentActive: { backgroundColor: '#FFFFFF', boxShadow: '0px 4px 12px rgba(176,120,170,0.18)' },
-  segmentText: { fontFamily: font.semibold, fontSize: 14, color: theme.muted },
-  alarm: { padding: 18, gap: 14, alignItems: 'center' },
-  alarmTimeWrap: { alignItems: 'center' },
-  alarmTime: { fontFamily: font.extrabold, fontSize: 64, letterSpacing: -2, color: theme.text, lineHeight: 74 },
-  hint: { fontFamily: font.medium, fontSize: 12, color: theme.faint },
-  dateChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.9)',
-    borderWidth: 1,
-    borderColor: theme.glass.border,
-  },
-  dateChipText: { fontFamily: font.semibold, fontSize: 14, color: theme.text },
-  repeatRow: { flexDirection: 'row', gap: 8, alignSelf: 'stretch' },
-  repeatChip: {
-    alignItems: 'center',
-    paddingVertical: 9,
-    borderRadius: 999,
-    backgroundColor: 'rgba(140, 122, 150, 0.1)',
-  },
-  repeatActive: { backgroundImage: theme.accentGradient },
-  repeatText: { fontFamily: font.semibold, fontSize: 13, color: theme.text },
-  reactivate: { fontFamily: font.semibold, fontSize: 13, color: theme.accent },
+  stamp: { fontFamily: font.medium, fontSize: 12, color: theme.muted, textAlign: 'center' },
   note: { padding: 18, gap: 10, flexGrow: 1, minHeight: 260 },
   title: { fontFamily: font.bold, fontSize: 22, color: theme.text, padding: 0 },
-  body: { fontFamily: font.regular, fontSize: 16, lineHeight: 24, color: theme.text, padding: 0, flexGrow: 1 },
+  body: {
+    fontFamily: font.regular,
+    fontSize: 16,
+    lineHeight: 24,
+    color: theme.text,
+    padding: 0,
+    flexGrow: 1,
+  },
   colors: { flexDirection: 'row', justifyContent: 'space-between', padding: 12, borderRadius: 999 },
   swatchRing: { padding: 3, borderRadius: 999, borderWidth: 2, borderColor: 'transparent' },
   swatchRingActive: { borderColor: theme.accent },

@@ -1,12 +1,12 @@
 # Avisos & Notas
 
-Bloco de notas para Android com notas e avisos (lembretes com notificação).
+Bloco de notas para Android com avisos e notas.
 
 ## Recursos
-- Notas e avisos ilimitados, com título, texto e cor
-- Avisos com data/hora, repetição (diária ou semanal) e notificação no celular
-- Marcar aviso como concluído, fixar itens no topo, busca e filtros
-- Tema claro/escuro automático; dados salvos no próprio aparelho
+- Avisos e notas ilimitados, com título, texto e cor
+- Data de criação em cada item
+- Fixar itens no topo, busca e filtros (Tudo / Avisos / Notas)
+- Visual "liquid glass" em tons pastel; dados salvos no próprio aparelho
 
 ## Rodar no celular (desenvolvimento)
 1. Instale o app **Expo Go** no Android (Play Store).

@@ -17,11 +17,7 @@
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
-      "package": "app.raids.avisos",
-      "permissions": [
-        "android.permission.SCHEDULE_EXACT_ALARM",
-        "android.permission.POST_NOTIFICATIONS"
-      ]
+      "package": "app.raids.avisos"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -30,14 +26,6 @@
       "expo-router",
       "expo-status-bar",
       "expo-sqlite",
-      "@react-native-community/datetimepicker",
-      [
-        "expo-notifications",
-        {
-          "color": "#F5A524",
-          "defaultChannel": "avisos"
-        }
-      ],
       "expo-font"
     ],
     "scheme": "appavisos",
