@@ -1,6 +1,6 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { DateTimePickerAndroid } from '@react-native-community/datetimepicker';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
@@ -13,9 +13,12 @@ import {
   View,
 } from 'react-native';
 
-import { formatReminder, REPEAT_LABELS } from '@/lib/format';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { Glass, GlassButton, GradientButton } from '@/components/Glass';
+import { formatDate, formatTime, REPEAT_LABELS } from '@/lib/format';
 import { useStore } from '@/lib/store';
-import { COLOR_KEYS, useTheme } from '@/lib/theme';
+import { COLOR_KEYS, font, swatchColor, theme } from '@/lib/theme';
 import type { ItemDraft, ItemKind, Repeat } from '@/lib/types';
 
 const REPEATS: Repeat[] = ['none', 'daily', 'weekly'];
@@ -30,7 +33,7 @@ function defaultReminder() {
 }
 
 export default function EditorScreen() {
-  const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const params = useLocalSearchParams<{ id?: string; kind?: ItemKind }>();
   const { getItem, saveItem, deleteItem } = useStore();
   const existing = params.id ? getItem(params.id) : undefined;
@@ -122,35 +125,32 @@ export default function EditorScreen() {
     ]);
   };
 
-  const pickDateTime = () => {
-    const current = new Date(draft.remindAt ?? defaultReminder());
+  const current = () => new Date(draftRef.current.remindAt ?? defaultReminder());
+
+  /** Changes the day, keeping the chosen time. */
+  const pickDate = () => {
+    const base = current();
     DateTimePickerAndroid.open({
-      value: current,
+      value: base,
       mode: 'date',
       minimumDate: draft.repeat === 'none' ? new Date() : undefined,
       onValueChange: (_e, date) => {
-        DateTimePickerAndroid.open({
-          value: current,
-          mode: 'time',
-          is24Hour: true,
-          onValueChange: (_e2, time) => {
-            const d = new Date(date);
-            d.setHours(time.getHours(), time.getMinutes(), 0, 0);
-            update({ remindAt: d.getTime(), done: false });
-          },
-        });
+        const d = new Date(base);
+        d.setFullYear(date.getFullYear(), date.getMonth(), date.getDate());
+        update({ remindAt: d.getTime(), done: false });
       },
     });
   };
 
+  /** Changes the time, keeping the chosen day. */
   const pickTime = () => {
-    const current = new Date(draft.remindAt ?? defaultReminder());
+    const base = current();
     DateTimePickerAndroid.open({
-      value: current,
+      value: base,
       mode: 'time',
       is24Hour: true,
       onValueChange: (_e, time) => {
-        const d = new Date(current);
+        const d = new Date(base);
         d.setHours(time.getHours(), time.getMinutes(), 0, 0);
         update({ remindAt: d.getTime(), done: false });
       },
@@ -161,172 +161,183 @@ export default function EditorScreen() {
     update({ kind, remindAt: kind === 'aviso' ? (draft.remindAt ?? defaultReminder()) : draft.remindAt });
 
   const reminder = draft.remindAt != null ? new Date(draft.remindAt) : null;
+  const tint = draft.color === 'default' ? undefined : theme.notes[draft.color];
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: theme.notes[draft.color] }}
-      behavior="height"
-    >
-      <Stack.Screen
-        options={{
-          title: existing ? '' : draft.kind === 'aviso' ? 'Novo aviso' : 'Nova nota',
-          headerStyle: { backgroundColor: theme.notes[draft.color] },
-          headerRight: () => (
-            <View style={styles.headerActions}>
-              <HeaderButton
-                icon={draft.pinned ? 'pin' : 'pin-outline'}
-                label={draft.pinned ? 'Desafixar' : 'Fixar'}
-                onPress={() => update({ pinned: !draft.pinned })}
-              />
-              <HeaderButton icon="trash-outline" label="Excluir" onPress={remove} />
-              <HeaderButton icon="checkmark" label="Salvar" onPress={save} />
-            </View>
-          ),
-        }}
-      />
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <View style={[styles.segment, { backgroundColor: theme.chip }]}>
+    <KeyboardAvoidingView style={styles.flex} behavior="height">
+      <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+        <GlassButton icon="chevron-back" label="Voltar" onPress={() => router.back()} />
+        <Text style={styles.headerTitle} numberOfLines={1}>
+          {existing ? '' : draft.kind === 'aviso' ? 'Novo aviso' : 'Nova nota'}
+        </Text>
+        <GlassButton
+          icon={draft.pinned ? 'pin' : 'pin-outline'}
+          label={draft.pinned ? 'Desafixar' : 'Fixar'}
+          color={draft.pinned ? theme.accent : theme.text}
+          onPress={() => update({ pinned: !draft.pinned })}
+        />
+        <GlassButton icon="trash-outline" label="Excluir" onPress={remove} />
+        <GradientButton icon="checkmark" label="Salvar" size={44} onPress={save} />
+      </View>
+
+      <ScrollView
+        contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 24 }]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <Glass strong style={styles.segment}>
           {(['nota', 'aviso'] as ItemKind[]).map((k) => {
             const active = draft.kind === k;
             return (
-              <Pressable
-                key={k}
-                onPress={() => setKind(k)}
-                style={[styles.segmentItem, active && { backgroundColor: theme.accent }]}
-              >
-                <Ionicons
-                  name={k === 'aviso' ? 'alarm-outline' : 'document-text-outline'}
-                  size={16}
-                  color={active ? theme.accentText : theme.text}
-                />
-                <Text style={{ color: active ? theme.accentText : theme.text, fontWeight: '600' }}>
-                  {k === 'aviso' ? 'Aviso' : 'Nota'}
-                </Text>
+              <Pressable key={k} onPress={() => setKind(k)} style={styles.flex}>
+                <View style={[styles.segmentItem, active && styles.segmentActive]}>
+                  <Ionicons
+                    name={k === 'aviso' ? 'alarm-outline' : 'document-text-outline'}
+                    size={16}
+                    color={active ? theme.text : theme.muted}
+                  />
+                  <Text style={[styles.segmentText, active && { color: theme.text }]}>
+                    {k === 'aviso' ? 'Aviso' : 'Nota'}
+                  </Text>
+                </View>
               </Pressable>
             );
           })}
-        </View>
-
-        <TextInput
-          value={draft.title}
-          onChangeText={(title) => update({ title })}
-          placeholder="Título"
-          placeholderTextColor={theme.muted}
-          style={[styles.title, { color: theme.text }]}
-          autoFocus={!existing}
-          multiline
-        />
+        </Glass>
 
         {draft.kind === 'aviso' && (
-          <View style={[styles.panel, { backgroundColor: theme.surface, borderColor: theme.border }]}>
-            <View style={styles.panelRow}>
-              <Ionicons name="alarm-outline" size={20} color={theme.accent} />
-              <Pressable
-                onPress={draft.repeat === 'daily' ? pickTime : pickDateTime}
-                style={styles.flex}
-              >
-                <Text style={[styles.panelValue, { color: theme.text }]}>
-                  {reminder ? formatReminder(reminder.getTime(), draft.repeat) : 'Definir horário'}
-                </Text>
+          <Glass strong style={styles.alarm}>
+            <Pressable onPress={pickTime} style={styles.alarmTimeWrap}>
+              <Text style={styles.alarmTime}>{reminder ? formatTime(reminder) : '--:--'}</Text>
+              <Text style={styles.hint}>Toque para mudar o horário</Text>
+            </Pressable>
+            {draft.repeat !== 'daily' && (
+              <Pressable onPress={pickDate}>
+                <View style={styles.dateChip}>
+                  <Ionicons name="calendar-outline" size={16} color={theme.accent} />
+                  <Text style={styles.dateChipText}>
+                    {reminder
+                      ? draft.repeat === 'weekly'
+                        ? `Toda ${formatDate(reminder).split(',')[0]}`
+                        : formatDate(reminder)
+                      : 'Escolher dia'}
+                  </Text>
+                  <Ionicons name="chevron-down" size={14} color={theme.muted} />
+                </View>
               </Pressable>
-              <Ionicons name="chevron-forward" size={18} color={theme.muted} />
-            </View>
+            )}
             <View style={styles.repeatRow}>
               {REPEATS.map((r) => {
                 const active = draft.repeat === r;
                 return (
-                  <Pressable
-                    key={r}
-                    onPress={() => update({ repeat: r })}
-                    style={[styles.chip, { backgroundColor: active ? theme.accent : theme.chip }]}
-                  >
-                    <Text style={{ color: active ? theme.accentText : theme.text, fontSize: 13 }}>
-                      {REPEAT_LABELS[r]}
-                    </Text>
+                  <Pressable key={r} onPress={() => update({ repeat: r })} style={styles.flex}>
+                    <View style={[styles.repeatChip, active && styles.repeatActive]}>
+                      <Text style={[styles.repeatText, active && { color: theme.accentText }]}>
+                        {REPEAT_LABELS[r]}
+                      </Text>
+                    </View>
                   </Pressable>
                 );
               })}
             </View>
             {draft.done && (
               <Pressable onPress={() => update({ done: false })}>
-                <Text style={{ color: theme.accent, fontWeight: '600' }}>
-                  Concluído. Toque para reativar
-                </Text>
+                <Text style={styles.reactivate}>Concluído · toque para reativar</Text>
               </Pressable>
             )}
-          </View>
+          </Glass>
         )}
 
-        <TextInput
-          value={draft.body}
-          onChangeText={(body) => update({ body })}
-          placeholder={draft.kind === 'aviso' ? 'Detalhes do aviso' : 'Escreva sua nota...'}
-          placeholderTextColor={theme.muted}
-          style={[styles.body, { color: theme.text }]}
-          multiline
-          textAlignVertical="top"
-        />
+        <Glass strong tint={tint} style={styles.note}>
+          <TextInput
+            value={draft.title}
+            onChangeText={(title) => update({ title })}
+            placeholder="Título"
+            placeholderTextColor={theme.faint}
+            style={styles.title}
+            autoFocus={!existing}
+            multiline
+          />
+          <TextInput
+            value={draft.body}
+            onChangeText={(body) => update({ body })}
+            placeholder={draft.kind === 'aviso' ? 'Detalhes do aviso' : 'Escreva sua nota...'}
+            placeholderTextColor={theme.faint}
+            style={styles.body}
+            multiline
+            textAlignVertical="top"
+          />
+        </Glass>
 
-        <View style={styles.colors}>
-          {COLOR_KEYS.map((c) => (
-            <Pressable
-              key={c}
-              onPress={() => update({ color: c })}
-              accessibilityLabel={`Cor ${c}`}
-              style={[
-                styles.swatch,
-                {
-                  backgroundColor: theme.notes[c],
-                  borderColor: draft.color === c ? theme.accent : theme.border,
-                  borderWidth: draft.color === c ? 3 : 1,
-                },
-              ]}
-            />
-          ))}
-        </View>
+        <Glass strong style={styles.colors}>
+          {COLOR_KEYS.map((c) => {
+            const active = draft.color === c;
+            return (
+              <Pressable key={c} onPress={() => update({ color: c })} accessibilityLabel={`Cor ${c}`}>
+                <View style={[styles.swatchRing, active && styles.swatchRingActive]}>
+                  <View style={[styles.swatch, { backgroundColor: swatchColor(c) }]} />
+                </View>
+              </Pressable>
+            );
+          })}
+        </Glass>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-function HeaderButton({
-  icon,
-  label,
-  onPress,
-}: {
-  icon: keyof typeof Ionicons.glyphMap;
-  label: string;
-  onPress: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <Pressable onPress={onPress} hitSlop={8} accessibilityLabel={label} style={styles.headerButton}>
-      <Ionicons name={icon} size={22} color={theme.text} />
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  headerActions: { flexDirection: 'row', gap: 4 },
-  headerButton: { padding: 8 },
-  content: { padding: 16, gap: 14, flexGrow: 1 },
-  segment: { flexDirection: 'row', borderRadius: 999, padding: 4, alignSelf: 'flex-start' },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingBottom: 10 },
+  headerTitle: { flex: 1, fontFamily: font.bold, fontSize: 18, color: theme.text },
+  content: { padding: 18, gap: 14, flexGrow: 1 },
+  segment: { flexDirection: 'row', padding: 5, borderRadius: 999 },
   segmentItem: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 10,
     borderRadius: 999,
   },
-  title: { fontSize: 22, fontWeight: '700', padding: 0 },
-  panel: { borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 14, gap: 12 },
-  panelRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  panelValue: { fontSize: 16, fontWeight: '500' },
-  repeatRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999 },
-  body: { fontSize: 16, lineHeight: 24, minHeight: 200, padding: 0, flexGrow: 1 },
-  colors: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, paddingVertical: 8 },
-  swatch: { width: 34, height: 34, borderRadius: 17 },
+  segmentActive: { backgroundColor: '#FFFFFF', boxShadow: '0px 4px 12px rgba(176,120,170,0.18)' },
+  segmentText: { fontFamily: font.semibold, fontSize: 14, color: theme.muted },
+  alarm: { padding: 18, gap: 14, alignItems: 'center' },
+  alarmTimeWrap: { alignItems: 'center' },
+  alarmTime: { fontFamily: font.extrabold, fontSize: 64, letterSpacing: -2, color: theme.text, lineHeight: 74 },
+  hint: { fontFamily: font.medium, fontSize: 12, color: theme.faint },
+  dateChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.9)',
+    borderWidth: 1,
+    borderColor: theme.glass.border,
+  },
+  dateChipText: { fontFamily: font.semibold, fontSize: 14, color: theme.text },
+  repeatRow: { flexDirection: 'row', gap: 8, alignSelf: 'stretch' },
+  repeatChip: {
+    alignItems: 'center',
+    paddingVertical: 9,
+    borderRadius: 999,
+    backgroundColor: 'rgba(140, 122, 150, 0.1)',
+  },
+  repeatActive: { backgroundImage: theme.accentGradient },
+  repeatText: { fontFamily: font.semibold, fontSize: 13, color: theme.text },
+  reactivate: { fontFamily: font.semibold, fontSize: 13, color: theme.accent },
+  note: { padding: 18, gap: 10, flexGrow: 1, minHeight: 260 },
+  title: { fontFamily: font.bold, fontSize: 22, color: theme.text, padding: 0 },
+  body: { fontFamily: font.regular, fontSize: 16, lineHeight: 24, color: theme.text, padding: 0, flexGrow: 1 },
+  colors: { flexDirection: 'row', justifyContent: 'space-between', padding: 12, borderRadius: 999 },
+  swatchRing: { padding: 3, borderRadius: 999, borderWidth: 2, borderColor: 'transparent' },
+  swatchRingActive: { borderColor: theme.accent },
+  swatch: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: 'rgba(140, 122, 150, 0.25)',
+  },
 });

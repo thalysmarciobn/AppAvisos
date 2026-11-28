@@ -1,53 +1,44 @@
-import { useColorScheme } from 'react-native';
-
 import type { ColorKey } from './types';
 
-const light = {
-  bg: '#F7F6F3',
-  surface: '#FFFFFF',
-  text: '#1F1F1F',
-  muted: '#6B6B6B',
-  border: '#E3E1DC',
-  accent: '#E08E00',
+export const theme = {
+  bg: '#F7EEF4',
+  text: '#2B1736',
+  muted: '#8C7A96',
+  faint: '#B8A9C0',
+  accent: '#F0708F',
   accentText: '#FFFFFF',
-  danger: '#D93025',
-  chip: '#ECEAE5',
+  accentGradient: 'linear-gradient(135deg, #FF8FAB 0%, #FFB36B 100%)',
+  danger: '#E5484D',
+  glass: {
+    fill: 'rgba(255, 255, 255, 0.52)',
+    fillStrong: 'rgba(255, 255, 255, 0.78)',
+    border: 'rgba(255, 255, 255, 0.85)',
+    highlight: 'linear-gradient(180deg, rgba(255,255,255,0.65) 0%, rgba(255,255,255,0.25) 100%)',
+    shadow: '0px 10px 30px rgba(176, 120, 170, 0.18)',
+  },
+  /** Pastel tint used to color each note's glass card. */
   notes: {
-    default: '#FFFFFF',
-    yellow: '#FFF4C2',
-    green: '#DDF5E0',
-    blue: '#DCEBFF',
-    purple: '#ECE1FF',
-    pink: '#FFE0EC',
-    red: '#FFDCD6',
+    default: 'rgba(255, 255, 255, 0)',
+    yellow: '#FFE7A3',
+    green: '#C6F0D2',
+    blue: '#C7DBFF',
+    purple: '#DCCBFF',
+    pink: '#FFC9DC',
+    red: '#FFC4B8',
   } satisfies Record<ColorKey, string>,
 };
 
-const dark: typeof light = {
-  bg: '#121212',
-  surface: '#1E1E1E',
-  text: '#ECECEC',
-  muted: '#9A9A9A',
-  border: '#2E2E2E',
-  accent: '#F5A524',
-  accentText: '#1A1A1A',
-  danger: '#FF6B5E',
-  chip: '#2A2A2A',
-  notes: {
-    default: '#1E1E1E',
-    yellow: '#4A3F12',
-    green: '#1D3B24',
-    blue: '#1B2F4D',
-    purple: '#33264D',
-    pink: '#4A2133',
-    red: '#4D2420',
-  },
+export const font = {
+  regular: 'PlusJakartaSans_400Regular',
+  medium: 'PlusJakartaSans_500Medium',
+  semibold: 'PlusJakartaSans_600SemiBold',
+  bold: 'PlusJakartaSans_700Bold',
+  extrabold: 'PlusJakartaSans_800ExtraBold',
 };
 
-export type Theme = typeof light;
+export type Theme = typeof theme;
 
-export const COLOR_KEYS = Object.keys(light.notes) as ColorKey[];
+export const COLOR_KEYS = Object.keys(theme.notes) as ColorKey[];
 
-export function useTheme(): Theme {
-  return useColorScheme() === 'dark' ? dark : light;
-}
+/** Swatch shown in pickers; "default" is plain white glass. */
+export const swatchColor = (c: ColorKey) => (c === 'default' ? '#FFFFFF' : theme.notes[c]);
