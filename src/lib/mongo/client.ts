@@ -22,15 +22,15 @@ export class MongoClient {
 
   constructor(private options: ClientOptions) {}
 
-  async command(db: string, cmd: Document): Promise<Document> {
+  async command(db: string, cmd: Document, timeoutMs?: number): Promise<Document> {
     const conn = await this.connection();
     try {
-      return await conn.command(db, cmd);
+      return await conn.command(db, cmd, timeoutMs);
     } catch (e) {
       // Primary stepped down or the socket died: reconnect once and retry.
       if (conn.closed || isNotPrimary(e)) {
         this.drop();
-        return (await this.connection()).command(db, cmd);
+        return (await this.connection()).command(db, cmd, timeoutMs);
       }
       throw e;
     }

@@ -31,6 +31,7 @@
       [
         "expo-notifications",
         {
+          "icon": "./assets/android-icon-monochrome.png",
           "color": "#F0708F",
           "defaultChannel": "novidades"
         }
@@ -42,7 +43,8 @@
             "extraProguardRules": "# WorkManager (expo-background-task) instantiates its Room database by reflection.\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.** { *; }\n# Native TLS socket used by the Mongo client.\n-keep class com.asterinet.react.tcpsocket.** { *; }"
           }
         }
-      ]
+      ],
+      "./plugins/with-live-service"
     ],
     "scheme": "appavisos",
     "experiments": {

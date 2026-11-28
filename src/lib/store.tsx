@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
-import { closeClient } from './remote';
+import { startLive } from './live';
 import { repo, sync, type SyncStatus } from './repo';
 import type { Item, ItemDraft } from './types';
 
-/** How often an open app checks for changes from other phones. */
-const FOREGROUND_SYNC_MS = 8_000;
+/** Safety net while on screen; the live change stream usually delivers changes sooner. */
+const FOREGROUND_SYNC_MS = 15_000;
 
-/** Keeps the app in sync while it is on screen and drops the connection when it leaves. */
+/** Keeps the app in sync while it is on screen and starts the live service for when it is not. */
 export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let timer: ReturnType<typeof setInterval> | null = null;
     const start = () => {
       void sync();
+      startLive().catch((e) => console.warn('Falha ao iniciar serviço de novidades', e));
       timer ??= setInterval(() => void sync(), FOREGROUND_SYNC_MS);
     };
     const stop = () => {
+      // The connection stays open: the live service keeps using it while minimized.
       if (timer) clearInterval(timer);
       timer = null;
-      closeClient();
     };
     if (AppState.currentState === 'active') start();
     const sub = AppState.addEventListener('change', (s) => (s === 'active' ? start() : stop()));

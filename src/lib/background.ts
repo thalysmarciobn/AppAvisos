@@ -1,7 +1,7 @@
 import * as BackgroundTask from 'expo-background-task';
 import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { closeClient } from './remote';
 import { sync } from './repo';
@@ -22,7 +22,7 @@ Notifications.setNotificationHandler({
 /** Runs every ~15 min while the app is closed: sync, then tell the person about new items from others. */
 TaskManager.defineTask(TASK, async () => {
   try {
-    await notifyIncoming(await sync());
+    await syncAndNotify();
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;
@@ -45,6 +45,15 @@ export async function setupBackground(): Promise<void> {
   if (!(await TaskManager.isTaskRegisteredAsync(TASK))) {
     await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 15 });
   }
+}
+
+/**
+ * Syncs and, unless the app is on screen (the list already shows it), notifies about
+ * items other phones created. Shared by the periodic task and the live service.
+ */
+export async function syncAndNotify(): Promise<void> {
+  const incoming = await sync();
+  if (AppState.currentState !== 'active') await notifyIncoming(incoming);
 }
 
 async function notifyIncoming(items: Item[]) {
