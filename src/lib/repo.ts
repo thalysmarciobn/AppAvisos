@@ -1,0 +1,217 @@
+import type { Document } from 'bson';
+import Storage from 'expo-sqlite/kv-store';
+
+import { MONGO } from './config';
+import { getIdentity } from './identity';
+import { getClient } from './remote';
+import type { Author, Item, ItemDraft } from './types';
+
+/**
+ * Local-first store shared by the UI and the background task.
+ * Every change is saved on the phone right away and queued in an outbox; `sync()` pushes the
+ * outbox to Atlas and pulls what other phones changed, ordered by the server's clock.
+ */
+
+const KEYS = {
+  items: 'items.v2',
+  outbox: 'outbox.v1',
+  cursor: 'sync.cursor.v1',
+  legacy: 'items.v1',
+};
+const COLLECTION = 'items';
+/** Re-read a few seconds back so writes that commit slightly out of order are not missed. */
+const OVERLAP_MS = 10_000;
+
+export type SyncStatus = 'idle' | 'syncing' | 'offline';
+
+type State = {
+  items: Item[];
+  /** id → updatedAt of the local version still waiting to be pushed. */
+  outbox: Record<string, number>;
+  cursor: number;
+  status: SyncStatus;
+};
+
+const read = <T,>(key: string, fallback: T): T => {
+  try {
+    const raw = Storage.getItemSync(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const state: State = {
+  items: read<Item[]>(KEYS.items, []),
+  outbox: read<Record<string, number>>(KEYS.outbox, {}),
+  cursor: read<number>(KEYS.cursor, 0),
+  status: 'idle',
+};
+
+const listeners = new Set<() => void>();
+let snapshot = { items: state.items, status: state.status };
+
+function emit() {
+  snapshot = { items: state.items, status: state.status };
+  listeners.forEach((l) => l());
+}
+
+function persist() {
+  Storage.setItemSync(KEYS.items, JSON.stringify(state.items));
+  Storage.setItemSync(KEYS.outbox, JSON.stringify(state.outbox));
+  Storage.setItemSync(KEYS.cursor, JSON.stringify(state.cursor));
+}
+
+function setStatus(status: SyncStatus) {
+  if (state.status === status) return;
+  state.status = status;
+  emit();
+}
+
+/** Notes created before sync existed belong to this phone; queue them for upload. */
+export function migrateLegacy(me: Author) {
+  const legacy = read<Omit<Item, 'author'>[]>(KEYS.legacy, []);
+  if (!legacy.length) return;
+  const known = new Set(state.items.map((i) => i.id));
+  for (const old of legacy) {
+    if (known.has(old.id)) continue;
+    const item: Item = { ...old, author: me };
+    state.items.push(item);
+    state.outbox[item.id] = item.updatedAt;
+  }
+  persist();
+  Storage.removeItemSync(KEYS.legacy);
+  emit();
+}
+
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+function write(item: Item) {
+  const i = state.items.findIndex((x) => x.id === item.id);
+  state.items = i >= 0 ? state.items.map((x, k) => (k === i ? item : x)) : [item, ...state.items];
+  state.outbox = { ...state.outbox, [item.id]: item.updatedAt };
+  persist();
+  emit();
+  void sync();
+}
+
+export const repo = {
+  subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  getSnapshot: () => snapshot,
+
+  save(id: string | undefined, draft: ItemDraft): Item {
+    const me = getIdentity();
+    if (!me) throw new Error('Identidade não definida');
+    const now = Date.now();
+    const existing = id ? state.items.find((i) => i.id === id) : undefined;
+    const item: Item = existing
+      ? { ...existing, ...draft, updatedAt: now, editor: existing.author.deviceId === me.deviceId ? undefined : me }
+      : { ...draft, id: newId(), createdAt: now, updatedAt: now, author: me };
+    write(item);
+    return item;
+  },
+
+  remove(id: string) {
+    const existing = state.items.find((i) => i.id === id);
+    if (existing) write({ ...existing, deleted: true, updatedAt: Date.now() });
+  },
+};
+
+const toDoc = (item: Item): Document => {
+  // $literal keeps user text such as "$100" from being read as a field path inside the pipeline.
+  const fields: Document = {};
+  for (const [k, v] of Object.entries(item)) {
+    if (k === 'id' || v === undefined) continue;
+    fields[k] = { $literal: k === 'createdAt' || k === 'updatedAt' ? new Date(v as number) : v };
+  }
+  return { ...fields, deleted: { $literal: !!item.deleted }, serverAt: '$$NOW' };
+};
+
+const fromDoc = (doc: Document): Item & { serverAt: number } => ({
+  id: String(doc._id),
+  kind: doc.kind,
+  title: doc.title ?? '',
+  body: doc.body ?? '',
+  color: doc.color ?? 'default',
+  pinned: !!doc.pinned,
+  createdAt: new Date(doc.createdAt).getTime(),
+  updatedAt: new Date(doc.updatedAt).getTime(),
+  author: doc.author,
+  editor: doc.editor ?? undefined,
+  deleted: !!doc.deleted,
+  serverAt: new Date(doc.serverAt).getTime(),
+});
+
+let running: Promise<Item[]> | null = null;
+
+/**
+ * Pushes local changes and pulls remote ones. Resolves with items that other phones
+ * created since the last sync (used for notifications). Concurrent calls share one run.
+ */
+export function sync(): Promise<Item[]> {
+  running ??= doSync().finally(() => {
+    running = null;
+  });
+  return running;
+}
+
+async function doSync(): Promise<Item[]> {
+  if (!MONGO.password) {
+    setStatus('offline');
+    return [];
+  }
+  setStatus('syncing');
+  try {
+    const client = getClient();
+
+    const pending = Object.entries(state.outbox);
+    const toPush = pending
+      .map(([id]) => state.items.find((i) => i.id === id))
+      .filter((i): i is Item => !!i);
+    if (toPush.length) {
+      await client.command(MONGO.db, {
+        update: COLLECTION,
+        updates: toPush.map((item) => ({ q: { _id: item.id }, u: [{ $set: toDoc(item) }], upsert: true })),
+        ordered: false,
+      });
+      // Only clear entries that were not edited again while the push was in flight.
+      const outbox = { ...state.outbox };
+      for (const [id, version] of pending) if (outbox[id] === version) delete outbox[id];
+      state.outbox = outbox;
+    }
+
+    const docs = await client.find(
+      MONGO.db,
+      COLLECTION,
+      { serverAt: { $gt: new Date(Math.max(0, state.cursor - OVERLAP_MS)) } },
+      { sort: { serverAt: 1 } },
+    );
+
+    const me = getIdentity()?.deviceId;
+    const byId = new Map(state.items.map((i) => [i.id, i]));
+    const incoming: Item[] = [];
+    let cursor = state.cursor;
+    for (const doc of docs) {
+      const { serverAt, ...remote } = fromDoc(doc);
+      cursor = Math.max(cursor, serverAt);
+      if (state.outbox[remote.id]) continue; // local edit still pending wins until pushed
+      const local = byId.get(remote.id);
+      if (!local && !remote.deleted && remote.author?.deviceId !== me) incoming.push(remote);
+      byId.set(remote.id, remote);
+    }
+
+    state.items = [...byId.values()];
+    state.cursor = cursor;
+    persist();
+    setStatus('idle');
+    emit();
+    return incoming;
+  } catch (e) {
+    console.warn('Falha ao sincronizar', e);
+    setStatus('offline');
+    return [];
+  }
+}

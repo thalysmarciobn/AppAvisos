@@ -193,9 +193,9 @@ export default function EditorScreen() {
 
         {existing && (
           <Text style={styles.stamp}>
-            Criado {formatStamp(existing.createdAt).toLowerCase()}
+            Criado por {existing.author.name} ({existing.author.model}) {formatStamp(existing.createdAt).toLowerCase()}
             {existing.updatedAt - existing.createdAt > 60_000
-              ? ` · editado ${formatStamp(existing.updatedAt).toLowerCase()}`
+              ? `\nEditado${existing.editor ? ` por ${existing.editor.name}` : ''} ${formatStamp(existing.updatedAt).toLowerCase()}`
               : ''}
           </Text>
         )}

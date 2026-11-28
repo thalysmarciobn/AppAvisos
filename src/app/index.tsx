@@ -1,5 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, {
@@ -17,6 +17,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Background, Glass, GradientButton, type IconName } from '@/components/Glass';
 import { ItemCard } from '@/components/ItemCard';
 import { PressableScale, Segmented, SPRING } from '@/components/motion';
+import { getIdentity } from '@/lib/identity';
+import type { SyncStatus } from '@/lib/repo';
 import { useStore } from '@/lib/store';
 import { font, theme } from '@/lib/theme';
 import type { Item, ItemKind } from '@/lib/types';
@@ -37,7 +39,8 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
-  const { items, deleteItem } = useStore();
+  const me = getIdentity();
+  const { items, status, deleteItem } = useStore();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
@@ -78,11 +81,14 @@ export default function HomeScreen() {
 
   const header = (
     <View style={styles.headerBlock}>
-      <View>
-        <Text style={styles.title}>Avisos & Notas</Text>
-        <Text style={styles.subtitle}>
-          {plural(avisos, 'aviso', 'avisos')} · {plural(notas, 'nota', 'notas')}
-        </Text>
+      <View style={styles.titleRow}>
+        <View style={styles.flex}>
+          <Text style={styles.title}>Avisos & Notas</Text>
+          <Text style={styles.subtitle}>
+            {plural(avisos, 'aviso', 'avisos')} · {plural(notas, 'nota', 'notas')}
+          </Text>
+        </View>
+        <SyncBadge status={status} />
       </View>
       <Glass strong style={styles.search}>
         <Ionicons name="search" size={18} color={theme.muted} />
@@ -103,6 +109,8 @@ export default function HomeScreen() {
       </Glass>
     </View>
   );
+
+  if (!me) return <Redirect href="/welcome" />;
 
   return (
     <View style={styles.flex}>
@@ -172,6 +180,24 @@ export default function HomeScreen() {
   );
 }
 
+const SYNC_LABEL: Record<SyncStatus, string> = {
+  idle: 'Sincronizado',
+  syncing: 'Sincronizando',
+  offline: 'Sem conexão',
+};
+
+/** Small pill telling whether the list matches what the other phones see. */
+function SyncBadge({ status }: { status: SyncStatus }) {
+  return (
+    <Glass strong style={styles.badge}>
+      <View style={[styles.badgeDot, styles[`dot_${status}`]]} />
+      <Animated.Text key={status} entering={FadeIn.duration(200)} style={styles.badgeText}>
+        {SYNC_LABEL[status]}
+      </Animated.Text>
+    </Glass>
+  );
+}
+
 /** "+" that rotates into an "×" while the create menu is open. */
 function Fab({ open, onPress }: { open: boolean; onPress: () => void }) {
   const rotation = useSharedValue(0);
@@ -224,6 +250,20 @@ const styles = StyleSheet.create({
   list: { paddingHorizontal: 18 },
   headerBlock: { gap: 18, marginBottom: 18 },
   title: { fontFamily: font.extrabold, fontSize: 32, letterSpacing: -0.8, color: theme.text },
+  titleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  badgeDot: { width: 7, height: 7, borderRadius: 4 },
+  dot_idle: { backgroundColor: '#3CC48A' },
+  dot_syncing: { backgroundColor: '#F5A524' },
+  dot_offline: { backgroundColor: theme.faint },
+  badgeText: { fontFamily: font.semibold, fontSize: 12, color: theme.muted },
   subtitle: { fontFamily: font.medium, fontSize: 14, color: theme.muted, marginTop: 2 },
   search: {
     flexDirection: 'row',

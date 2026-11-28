@@ -46,6 +46,15 @@ export function ItemCard({ item, onPress, onLongPress }: Props) {
           </Text>
         )}
         {!item.title && !item.body && <Text style={styles.body}>Vazio</Text>}
+        <View style={styles.authorRow}>
+          <View style={styles.avatar}>
+            <Text style={styles.avatarText}>{item.author.name.slice(0, 1).toUpperCase()}</Text>
+          </View>
+          <Text style={styles.author} numberOfLines={1}>
+            {item.author.name}
+            <Text style={styles.device}> · {item.author.model}</Text>
+          </Text>
+        </View>
       </Glass>
     </PressableScale>
   );
@@ -67,5 +76,17 @@ const styles = StyleSheet.create({
   kindText: { fontFamily: font.bold, fontSize: 10, letterSpacing: 1, color: theme.muted },
   stamp: { flex: 1, textAlign: 'right', fontFamily: font.medium, fontSize: 12, color: theme.muted },
   title: { fontFamily: font.bold, fontSize: 18, color: theme.text },
+  authorRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4 },
+  avatar: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(240, 112, 143, 0.15)',
+  },
+  avatarText: { fontFamily: font.bold, fontSize: 11, color: theme.accent },
+  author: { flex: 1, fontFamily: font.semibold, fontSize: 12, color: theme.text },
+  device: { fontFamily: font.regular, color: theme.muted },
   body: { fontFamily: font.regular, fontSize: 14, lineHeight: 21, color: theme.muted },
 });

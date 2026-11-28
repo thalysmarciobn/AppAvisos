@@ -26,7 +26,23 @@
       "expo-router",
       "expo-status-bar",
       "expo-sqlite",
-      "expo-font"
+      "expo-font",
+      "expo-background-task",
+      [
+        "expo-notifications",
+        {
+          "color": "#F0708F",
+          "defaultChannel": "novidades"
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "# WorkManager (expo-background-task) instantiates its Room database by reflection.\n-keep class * extends androidx.room.RoomDatabase { <init>(); }\n-keep class androidx.work.impl.** { *; }\n# Native TLS socket used by the Mongo client.\n-keep class com.asterinet.react.tcpsocket.** { *; }"
+          }
+        }
+      ]
     ],
     "scheme": "appavisos",
     "experiments": {
