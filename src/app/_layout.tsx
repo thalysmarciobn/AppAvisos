@@ -57,7 +57,7 @@ export default function RootLayout() {
             gestureEnabled: true,
           }}
         >
-          <Stack.Screen name="welcome" options={{ animation: 'fade', gestureEnabled: false }} />
+          <Stack.Screen name="welcome" options={{ animation: 'fade' }} />
         </Stack>
       )}
     </StoreProvider>

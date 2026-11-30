@@ -5,24 +5,36 @@ import { KeyboardAvoidingView, StyleSheet, Text, TextInput, View } from 'react-n
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { Background, Glass } from '@/components/Glass';
+import { Background, Glass, GlassButton } from '@/components/Glass';
 import { PressableScale } from '@/components/motion';
 import { setupBackground } from '@/lib/background';
-import { setIdentityName } from '@/lib/identity';
+import { getIdentity, setIdentityName } from '@/lib/identity';
 import { migrateLegacy } from '@/lib/repo';
 import { font, theme } from '@/lib/theme';
 
-const enter = (i: number) => FadeInDown.springify().damping(20).stiffness(200).delay(120 + i * 70);
+const enter = (i: number) =>
+  FadeInDown.springify()
+    .damping(20)
+    .stiffness(200)
+    .delay(120 + i * 70);
 
 export default function WelcomeScreen() {
   const insets = useSafeAreaInsets();
-  const [name, setName] = useState('');
+  // Opened again later (from the avatar on the home screen) it works as "edit my name".
+  const [current] = useState(getIdentity);
+  const editing = !!current;
+  const [name, setName] = useState(current?.name ?? '');
   const model = Device.modelName ?? Device.deviceName ?? 'Android';
   const ready = name.trim().length >= 2;
 
   const start = () => {
     if (!ready) return;
-    migrateLegacy(setIdentityName(name));
+    const me = setIdentityName(name);
+    if (editing) {
+      router.back();
+      return;
+    }
+    migrateLegacy(me);
     setupBackground().catch((e) => console.warn('Falha ao configurar notificações', e));
     router.replace('/');
   };
@@ -30,15 +42,27 @@ export default function WelcomeScreen() {
   return (
     <KeyboardAvoidingView style={styles.flex} behavior="height">
       <Background />
-      <View style={[styles.content, { paddingTop: insets.top + 80, paddingBottom: insets.bottom + 24 }]}>
+      <View
+        style={[
+          styles.content,
+          { paddingTop: insets.top + (editing ? 16 : 80), paddingBottom: insets.bottom + 24 },
+        ]}
+      >
+        {editing && (
+          <View style={styles.back}>
+            <GlassButton icon="chevron-back" label="Voltar" onPress={() => router.back()} />
+          </View>
+        )}
         <Animated.Text entering={enter(0)} style={styles.kicker}>
-          BEM-VINDO
+          {editing ? 'SEU PERFIL' : 'BEM-VINDO'}
         </Animated.Text>
         <Animated.Text entering={enter(1)} style={styles.title}>
-          Como você quer aparecer para os outros?
+          {editing ? 'Como você aparece para os outros' : 'Como você quer aparecer para os outros?'}
         </Animated.Text>
         <Animated.Text entering={enter(2)} style={styles.subtitle}>
-          Seu nome vai junto de cada aviso e nota que você publicar, para quem usa o app nos outros celulares.
+          {editing
+            ? 'O novo nome vale para o que você publicar ou concluir daqui em diante.'
+            : 'Seu nome vai junto de cada aviso e nota que você publicar, para quem usa o app nos outros celulares.'}
         </Animated.Text>
 
         <Animated.View entering={enter(3)}>
@@ -49,7 +73,7 @@ export default function WelcomeScreen() {
               placeholder="Seu nome"
               placeholderTextColor={theme.faint}
               style={styles.input}
-              autoFocus
+              autoFocus={!editing}
               maxLength={30}
               returnKeyType="done"
               onSubmitEditing={start}
@@ -63,7 +87,7 @@ export default function WelcomeScreen() {
         <Animated.View entering={enter(4)}>
           <PressableScale onPress={start} disabled={!ready} scaleTo={0.97}>
             <View style={[styles.button, !ready && styles.buttonDisabled]}>
-              <Text style={styles.buttonText}>Começar</Text>
+              <Text style={styles.buttonText}>{editing ? 'Salvar' : 'Começar'}</Text>
             </View>
           </PressableScale>
         </Animated.View>
@@ -75,6 +99,7 @@ export default function WelcomeScreen() {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { flex: 1, paddingHorizontal: 24, gap: 14 },
+  back: { alignSelf: 'flex-start', marginBottom: 24 },
   kicker: { fontFamily: font.bold, fontSize: 12, letterSpacing: 1.6, color: theme.accent },
   title: { fontFamily: font.extrabold, fontSize: 32, lineHeight: 38, letterSpacing: -0.8, color: theme.text },
   subtitle: { fontFamily: font.regular, fontSize: 15, lineHeight: 22, color: theme.muted, marginBottom: 12 },

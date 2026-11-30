@@ -6,6 +6,11 @@ import { getIdentity } from './identity';
 import { getClient } from './remote';
 import type { Author, Item, ItemDraft } from './types';
 
+/** Something another phone did that this one should hear about. */
+export type RemoteEvent = { type: 'created' | 'completed'; item: Item };
+
+const DATE_FIELDS = new Set(['createdAt', 'updatedAt', 'dueAt', 'doneAt']);
+
 /**
  * Local-first store shared by the UI and the background task.
  * Every change is saved on the phone right away and queued in an outbox; `sync()` pushes the
@@ -32,7 +37,7 @@ type State = {
   status: SyncStatus;
 };
 
-const read = <T,>(key: string, fallback: T): T => {
+const read = <T>(key: string, fallback: T): T => {
   try {
     const raw = Storage.getItemSync(key);
     return raw ? (JSON.parse(raw) as T) : fallback;
@@ -95,6 +100,19 @@ function write(item: Item) {
   void sync();
 }
 
+/** Applies a change to an existing item on behalf of this phone. */
+function change(id: string, patch: (item: Item, me: Author) => Partial<Item>) {
+  const me = getIdentity();
+  const existing = state.items.find((i) => i.id === id);
+  if (!me || !existing) return;
+  write({
+    ...existing,
+    ...patch(existing, me),
+    updatedAt: Date.now(),
+    editor: existing.author.deviceId === me.deviceId ? existing.editor : me,
+  });
+}
+
 export const repo = {
   subscribe(listener: () => void) {
     listeners.add(listener);
@@ -107,11 +125,30 @@ export const repo = {
     if (!me) throw new Error('Identidade não definida');
     const now = Date.now();
     const existing = id ? state.items.find((i) => i.id === id) : undefined;
+    // Notas carry no deadline or completion; switching an aviso to nota drops them.
+    const avisoFields: Partial<Item> =
+      draft.kind === 'aviso' ? {} : { dueAt: null, done: false, doneAt: null, doneBy: null };
     const item: Item = existing
-      ? { ...existing, ...draft, updatedAt: now, editor: existing.author.deviceId === me.deviceId ? undefined : me }
-      : { ...draft, id: newId(), createdAt: now, updatedAt: now, author: me };
+      ? {
+          ...existing,
+          ...draft,
+          ...avisoFields,
+          updatedAt: now,
+          editor: existing.author.deviceId === me.deviceId ? existing.editor : me,
+        }
+      : { ...draft, ...avisoFields, id: newId(), createdAt: now, updatedAt: now, author: me };
     write(item);
     return item;
+  },
+
+  setDone(id: string, done: boolean) {
+    change(id, (_, me) =>
+      done ? { done, doneAt: Date.now(), doneBy: me } : { done, doneAt: null, doneBy: null },
+    );
+  },
+
+  setPinned(id: string, pinned: boolean) {
+    change(id, () => ({ pinned }));
   },
 
   remove(id: string) {
@@ -125,10 +162,12 @@ const toDoc = (item: Item): Document => {
   const fields: Document = {};
   for (const [k, v] of Object.entries(item)) {
     if (k === 'id' || v === undefined) continue;
-    fields[k] = { $literal: k === 'createdAt' || k === 'updatedAt' ? new Date(v as number) : v };
+    fields[k] = { $literal: DATE_FIELDS.has(k) && typeof v === 'number' ? new Date(v) : v };
   }
   return { ...fields, deleted: { $literal: !!item.deleted }, serverAt: '$$NOW' };
 };
+
+const ms = (v: unknown) => (v == null ? null : new Date(v as Date).getTime());
 
 const fromDoc = (doc: Document): Item & { serverAt: number } => ({
   id: String(doc._id),
@@ -142,23 +181,27 @@ const fromDoc = (doc: Document): Item & { serverAt: number } => ({
   author: doc.author,
   editor: doc.editor ?? undefined,
   deleted: !!doc.deleted,
+  dueAt: ms(doc.dueAt),
+  done: !!doc.done,
+  doneAt: ms(doc.doneAt),
+  doneBy: doc.doneBy ?? null,
   serverAt: new Date(doc.serverAt).getTime(),
 });
 
-let running: Promise<Item[]> | null = null;
+let running: Promise<RemoteEvent[]> | null = null;
 
 /**
- * Pushes local changes and pulls remote ones. Resolves with items that other phones
- * created since the last sync (used for notifications). Concurrent calls share one run.
+ * Pushes local changes and pulls remote ones. Resolves with what other phones did since the
+ * last sync (new items, avisos completed), used for notifications. Concurrent calls share one run.
  */
-export function sync(): Promise<Item[]> {
+export function sync(): Promise<RemoteEvent[]> {
   running ??= doSync().finally(() => {
     running = null;
   });
   return running;
 }
 
-async function doSync(): Promise<Item[]> {
+async function doSync(): Promise<RemoteEvent[]> {
   if (!MONGO.password) {
     setStatus('offline');
     return [];
@@ -168,9 +211,7 @@ async function doSync(): Promise<Item[]> {
     const client = getClient();
 
     const pending = Object.entries(state.outbox);
-    const toPush = pending
-      .map(([id]) => state.items.find((i) => i.id === id))
-      .filter((i): i is Item => !!i);
+    const toPush = pending.map(([id]) => state.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
     if (toPush.length) {
       await client.command(MONGO.db, {
         update: COLLECTION,
@@ -192,14 +233,18 @@ async function doSync(): Promise<Item[]> {
 
     const me = getIdentity()?.deviceId;
     const byId = new Map(state.items.map((i) => [i.id, i]));
-    const incoming: Item[] = [];
+    const events: RemoteEvent[] = [];
     let cursor = state.cursor;
     for (const doc of docs) {
       const { serverAt, ...remote } = fromDoc(doc);
       cursor = Math.max(cursor, serverAt);
       if (state.outbox[remote.id]) continue; // local edit still pending wins until pushed
       const local = byId.get(remote.id);
-      if (!local && !remote.deleted && remote.author?.deviceId !== me) incoming.push(remote);
+      if (!remote.deleted) {
+        if (!local && remote.author?.deviceId !== me) events.push({ type: 'created', item: remote });
+        else if (local && !local.done && remote.done && remote.doneBy?.deviceId !== me)
+          events.push({ type: 'completed', item: remote });
+      }
       byId.set(remote.id, remote);
     }
 
@@ -208,7 +253,7 @@ async function doSync(): Promise<Item[]> {
     persist();
     setStatus('idle');
     emit();
-    return incoming;
+    return events;
   } catch (e) {
     console.warn('Falha ao sincronizar', e);
     setStatus('offline');

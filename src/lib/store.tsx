@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
 import { startLive } from './live';
@@ -39,11 +39,31 @@ type Store = {
   getItem: (id: string) => Item | undefined;
   saveItem: (id: string | undefined, draft: ItemDraft) => Item;
   deleteItem: (id: string) => void;
+  setDone: (id: string, done: boolean) => void;
+  setPinned: (id: string, pinned: boolean) => void;
 };
 
 export function useStore(): Store {
   const { items: all, status } = useSyncExternalStore(repo.subscribe, repo.getSnapshot);
   const items = useMemo(() => all.filter((i) => !i.deleted), [all]);
   const getItem = useCallback((id: string) => items.find((i) => i.id === id), [items]);
-  return { items, status, getItem, saveItem: repo.save, deleteItem: repo.remove };
+  return {
+    items,
+    status,
+    getItem,
+    saveItem: repo.save,
+    deleteItem: repo.remove,
+    setDone: repo.setDone,
+    setPinned: repo.setPinned,
+  };
+}
+
+/** Current time, refreshed every 30s so "atrasado" appears without user interaction. */
+export function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
 }

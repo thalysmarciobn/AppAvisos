@@ -9,6 +9,7 @@ export const theme = {
   accentText: '#FFFFFF',
   accentGradient: 'linear-gradient(135deg, #FF8FAB 0%, #FFB36B 100%)',
   danger: '#E5484D',
+  success: '#2FA872',
   glass: {
     fill: 'rgba(255, 255, 255, 0.52)',
     fillStrong: 'rgba(255, 255, 255, 0.78)',

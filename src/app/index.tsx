@@ -15,17 +15,20 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Background, Glass, GradientButton, type IconName } from '@/components/Glass';
+import { ActionSheet, type SheetAction } from '@/components/ActionSheet';
 import { ItemCard } from '@/components/ItemCard';
 import { PressableScale, Segmented, SPRING } from '@/components/motion';
 import { getIdentity } from '@/lib/identity';
 import type { SyncStatus } from '@/lib/repo';
-import { useStore } from '@/lib/store';
+import { useNow, useStore } from '@/lib/store';
 import { font, theme } from '@/lib/theme';
-import type { Item, ItemKind } from '@/lib/types';
+import { avisoStatus, type Item, type ItemKind } from '@/lib/types';
 
 type Filter = 'all' | ItemKind;
 
-type Row = { type: 'header'; key: string; title: string } | { type: 'item'; key: string; item: Item };
+type Row =
+  | { type: 'header'; key: string; title: string; count?: number; collapsible?: boolean }
+  | { type: 'item'; key: string; item: Item };
 
 const TABS: { key: Filter; label: string }[] = [
   { key: 'all', label: 'Tudo' },
@@ -40,33 +43,61 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const me = getIdentity();
-  const { items, status, deleteItem } = useStore();
+  const { items, status, deleteItem, setDone, setPinned } = useStore();
   const [filter, setFilter] = useState<Filter>('all');
   const [query, setQuery] = useState('');
   const [fabOpen, setFabOpen] = useState(false);
+
+  const [showDone, setShowDone] = useState(false);
+  const [sheetFor, setSheetFor] = useState<Item | null>(null);
+  const now = useNow();
 
   const rows = useMemo<Row[]>(() => {
     const q = query.trim().toLowerCase();
     const visible = items
       .filter((i) => filter === 'all' || i.kind === filter)
-      .filter((i) => !q || i.title.toLowerCase().includes(q) || i.body.toLowerCase().includes(q))
-      .sort((a, b) => b.createdAt - a.createdAt);
-    const pinned = visible.filter((i) => i.pinned);
-    const others = visible.filter((i) => !i.pinned);
-    const toRows = (list: Item[]): Row[] => list.map((item) => ({ type: 'item', key: item.id, item }));
-    return [
-      ...(pinned.length
-        ? [{ type: 'header', key: 'h-pinned', title: 'Fixados' } as Row, ...toRows(pinned)]
-        : []),
-      ...(pinned.length && others.length
-        ? [{ type: 'header', key: 'h-others', title: 'Outros' } as Row]
-        : []),
-      ...toRows(others),
-    ];
-  }, [items, filter, query]);
+      .filter(
+        (i) =>
+          !q ||
+          i.title.toLowerCase().includes(q) ||
+          i.body.toLowerCase().includes(q) ||
+          i.author.name.toLowerCase().includes(q),
+      );
 
-  const avisos = items.filter((i) => i.kind === 'aviso').length;
-  const notas = items.length - avisos;
+    const byDue = (a: Item, b: Item) =>
+      (a.dueAt ?? Infinity) - (b.dueAt ?? Infinity) || b.createdAt - a.createdAt;
+    const open = visible.filter((i) => !(i.kind === 'aviso' && i.done));
+    const pinned = open.filter((i) => i.pinned).sort(byDue);
+    const rest = open.filter((i) => !i.pinned);
+    const overdue = rest.filter((i) => i.kind === 'aviso' && avisoStatus(i, now) === 'overdue').sort(byDue);
+    const pending = rest.filter((i) => i.kind === 'aviso' && avisoStatus(i, now) === 'pending').sort(byDue);
+    const notas = rest.filter((i) => i.kind === 'nota').sort((a, b) => b.updatedAt - a.updatedAt);
+    const done = visible
+      .filter((i) => i.kind === 'aviso' && i.done)
+      .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0));
+
+    const section = (key: string, title: string, list: Item[], extra?: Partial<Row>): Row[] =>
+      list.length
+        ? [
+            { type: 'header', key: `h-${key}`, title, count: list.length, ...extra } as Row,
+            ...(extra && 'collapsible' in extra && !showDone
+              ? []
+              : list.map((item): Row => ({ type: 'item', key: item.id, item }))),
+          ]
+        : [];
+
+    return [
+      ...section('pinned', 'Fixados', pinned),
+      ...section('overdue', 'Atrasados', overdue),
+      ...section('pending', 'Avisos pendentes', pending),
+      ...section('notas', 'Notas', notas),
+      ...section('done', 'Concluídos', done, { collapsible: true }),
+    ];
+  }, [items, filter, query, now, showDone]);
+
+  const pendingCount = items.filter((i) => i.kind === 'aviso' && !i.done).length;
+  const overdueCount = items.filter((i) => i.kind === 'aviso' && avisoStatus(i, now) === 'overdue').length;
+  const notaCount = items.filter((i) => i.kind === 'nota').length;
 
   const create = (kind: ItemKind) => {
     setFabOpen(false);
@@ -74,10 +105,35 @@ export default function HomeScreen() {
   };
 
   const confirmDelete = (item: Item) =>
-    Alert.alert('Excluir', `Excluir "${item.title || 'sem título'}"?`, [
+    Alert.alert('Excluir', `Excluir "${item.title || 'sem título'}" para todos?`, [
       { text: 'Cancelar', style: 'cancel' },
       { text: 'Excluir', style: 'destructive', onPress: () => deleteItem(item.id) },
     ]);
+
+  const actionsFor = (item: Item): SheetAction[] => [
+    ...(item.kind === 'aviso'
+      ? [
+          item.done
+            ? { label: 'Reabrir aviso', icon: 'refresh' as const, onPress: () => setDone(item.id, false) }
+            : {
+                label: 'Marcar como concluído',
+                icon: 'checkmark-circle-outline' as const,
+                onPress: () => setDone(item.id, true),
+              },
+        ]
+      : []),
+    {
+      label: item.pinned ? 'Desafixar' : 'Fixar no topo',
+      icon: item.pinned ? ('pin' as const) : ('pin-outline' as const),
+      onPress: () => setPinned(item.id, !item.pinned),
+    },
+    {
+      label: 'Editar',
+      icon: 'create-outline',
+      onPress: () => router.push({ pathname: '/editor', params: { id: item.id } }),
+    },
+    { label: 'Excluir', icon: 'trash-outline', destructive: true, onPress: () => confirmDelete(item) },
+  ];
 
   const header = (
     <View style={styles.headerBlock}>
@@ -85,10 +141,29 @@ export default function HomeScreen() {
         <View style={styles.flex}>
           <Text style={styles.title}>Avisos & Notas</Text>
           <Text style={styles.subtitle}>
-            {plural(avisos, 'aviso', 'avisos')} · {plural(notas, 'nota', 'notas')}
+            {plural(pendingCount, 'aviso pendente', 'avisos pendentes')}
+            {overdueCount > 0 && (
+              <Text style={styles.subtitleDanger}>
+                {' '}
+                · {overdueCount} atrasado{overdueCount > 1 ? 's' : ''}
+              </Text>
+            )}
+            {' · '}
+            {plural(notaCount, 'nota', 'notas')}
           </Text>
         </View>
-        <SyncBadge status={status} />
+        <View style={styles.headerSide}>
+          <PressableScale
+            onPress={() => router.push('/welcome')}
+            accessibilityLabel="Seu perfil"
+            scaleTo={0.9}
+          >
+            <View style={styles.me}>
+              <Text style={styles.meText}>{me?.name.slice(0, 1).toUpperCase()}</Text>
+            </View>
+          </PressableScale>
+          <SyncBadge status={status} />
+        </View>
       </View>
       <Glass strong style={styles.search}>
         <Ionicons name="search" size={18} color={theme.muted} />
@@ -129,12 +204,18 @@ export default function HomeScreen() {
         renderItem={({ item: row }) => (
           <Animated.View entering={FadeIn.duration(220)} exiting={FadeOut.duration(160)}>
             {row.type === 'header' ? (
-              <Text style={styles.sectionTitle}>{row.title.toUpperCase()}</Text>
+              <SectionHeader
+                row={row}
+                open={showDone}
+                onToggle={row.collapsible ? () => setShowDone((v) => !v) : undefined}
+              />
             ) : (
               <ItemCard
                 item={row.item}
+                now={now}
                 onPress={() => router.push({ pathname: '/editor', params: { id: row.item.id } })}
-                onLongPress={() => confirmDelete(row.item)}
+                onLongPress={() => setSheetFor(row.item)}
+                onToggleDone={() => setDone(row.item.id, !row.item.done)}
               />
             )}
           </Animated.View>
@@ -143,7 +224,9 @@ export default function HomeScreen() {
           <Animated.View entering={FadeIn.duration(250)} style={styles.empty}>
             <Text style={styles.emptyTitle}>{query ? 'Nada encontrado' : 'Nada por aqui ainda'}</Text>
             <Text style={styles.emptyText}>
-              {query ? 'Tente outra palavra.' : 'Toque no + para criar um aviso ou uma nota.'}
+              {query
+                ? 'Tente outra palavra ou o nome de quem publicou.'
+                : 'Toque no + para criar um aviso (algo a fazer) ou uma nota.'}
             </Text>
           </Animated.View>
         }
@@ -176,7 +259,39 @@ export default function HomeScreen() {
           <Fab open={fabOpen} onPress={() => setFabOpen((o) => !o)} />
         </View>
       </View>
+
+      <ActionSheet
+        title={sheetFor?.title || (sheetFor?.kind === 'aviso' ? 'Aviso' : 'Nota')}
+        actions={sheetFor ? actionsFor(sheetFor) : null}
+        onClose={() => setSheetFor(null)}
+      />
     </View>
+  );
+}
+
+function SectionHeader({
+  row,
+  open,
+  onToggle,
+}: {
+  row: Extract<Row, { type: 'header' }>;
+  open: boolean;
+  onToggle?: () => void;
+}) {
+  const label = (
+    <View style={styles.sectionRow}>
+      <Text style={[styles.sectionTitle, row.key === 'h-overdue' && { color: theme.danger }]}>
+        {row.title.toUpperCase()} · {row.count}
+      </Text>
+      {onToggle && <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={14} color={theme.muted} />}
+    </View>
+  );
+  return onToggle ? (
+    <Pressable onPress={onToggle} hitSlop={8}>
+      {label}
+    </Pressable>
+  ) : (
+    label
   );
 }
 
@@ -273,15 +388,28 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   searchInput: { flex: 1, paddingVertical: 12, fontSize: 15, fontFamily: font.medium, color: theme.text },
-  sectionTitle: {
-    fontFamily: font.bold,
-    fontSize: 11,
-    letterSpacing: 1.4,
-    color: theme.muted,
-    marginTop: 4,
+  sectionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 6,
     marginBottom: 10,
     marginLeft: 4,
   },
+  sectionTitle: { fontFamily: font.bold, fontSize: 11, letterSpacing: 1.4, color: theme.muted },
+  subtitleDanger: { color: theme.danger, fontFamily: font.semibold },
+  headerSide: { alignItems: 'flex-end', gap: 8 },
+  me: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundImage: theme.accentGradient,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.8)',
+  },
+  meText: { fontFamily: font.bold, fontSize: 16, color: theme.accentText },
   empty: { alignItems: 'center', marginTop: 60, gap: 6 },
   emptyTitle: { fontFamily: font.bold, fontSize: 18, color: theme.text },
   emptyText: { fontFamily: font.regular, fontSize: 14, color: theme.muted, textAlign: 'center' },

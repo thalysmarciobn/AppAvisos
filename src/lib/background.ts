@@ -3,12 +3,11 @@ import * as Notifications from 'expo-notifications';
 import * as TaskManager from 'expo-task-manager';
 import { AppState, Platform } from 'react-native';
 
+import { CHANNEL_ID, watchDeadlines } from './deadlines';
 import { closeClient } from './remote';
-import { sync } from './repo';
-import type { Item } from './types';
+import { sync, type RemoteEvent } from './repo';
 
 const TASK = 'appavisos-sync';
-const CHANNEL_ID = 'novidades';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -18,6 +17,9 @@ Notifications.setNotificationHandler({
     shouldShowList: true,
   }),
 });
+
+// Deadline alerts follow the data in every JS runtime: the app, the live service and the periodic task.
+watchDeadlines();
 
 /** Runs every ~15 min while the app is closed: sync, then tell the person about new items from others. */
 TaskManager.defineTask(TASK, async () => {
@@ -56,20 +58,25 @@ export async function syncAndNotify(): Promise<void> {
   if (AppState.currentState !== 'active') await notifyIncoming(incoming);
 }
 
-async function notifyIncoming(items: Item[]) {
-  if (!items.length) return;
-  const [first] = items;
-  const what = (i: Item) => (i.kind === 'aviso' ? 'um aviso' : 'uma nota');
+const describe = ({ type, item }: RemoteEvent) =>
+  type === 'completed'
+    ? {
+        title: `${item.doneBy?.name ?? 'Alguém'} concluiu um aviso`,
+        body: item.title || item.body.slice(0, 120),
+      }
+    : {
+        title: `${item.author.name} publicou ${item.kind === 'aviso' ? 'um aviso' : 'uma nota'}`,
+        body: item.title || item.body.slice(0, 120),
+      };
+
+async function notifyIncoming(events: RemoteEvent[]) {
+  if (!events.length) return;
   const content =
-    items.length === 1
-      ? {
-          title: `${first.author.name} publicou ${what(first)}`,
-          body: first.title || first.body.slice(0, 120) || undefined,
-          data: { itemId: first.id },
-        }
+    events.length === 1
+      ? { ...describe(events[0]), data: { itemId: events[0].item.id } }
       : {
-          title: `${items.length} novidades`,
-          body: `De ${[...new Set(items.map((i) => i.author.name))].join(', ')}`,
+          title: `${events.length} novidades`,
+          body: events.map((e) => describe(e).title).join('\n'),
         };
   await Notifications.scheduleNotificationAsync({ content, trigger: { channelId: CHANNEL_ID } });
 }
