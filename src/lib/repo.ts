@@ -104,7 +104,7 @@ function write(item: Item) {
 function change(id: string, patch: (item: Item, me: Author) => Partial<Item>) {
   const me = getIdentity();
   const existing = state.items.find((i) => i.id === id);
-  if (!me || !existing) return;
+  if (!me || !existing || existing.deleted) return;
   write({
     ...existing,
     ...patch(existing, me),
@@ -120,11 +120,16 @@ export const repo = {
   },
   getSnapshot: () => snapshot,
 
-  save(id: string | undefined, draft: ItemDraft): Item {
+  /**
+   * Creates (no id) or updates an item. Returns null when the item was deleted meanwhile
+   * (e.g. by another phone), so an open editor can't bring it back as a duplicate.
+   */
+  save(id: string | undefined, draft: ItemDraft): Item | null {
     const me = getIdentity();
     if (!me) throw new Error('Identidade não definida');
     const now = Date.now();
     const existing = id ? state.items.find((i) => i.id === id) : undefined;
+    if (id && (!existing || existing.deleted)) return null;
     // Notas carry no deadline or completion; switching an aviso to nota drops them.
     const avisoFields: Partial<Item> =
       draft.kind === 'aviso' ? {} : { dueAt: null, done: false, doneAt: null, doneBy: null };
@@ -169,23 +174,26 @@ const toDoc = (item: Item): Document => {
 
 const ms = (v: unknown) => (v == null ? null : new Date(v as Date).getTime());
 
+const UNKNOWN_AUTHOR: Author = { deviceId: '?', name: 'Desconhecido', model: '' };
+
+/** Documents come from a shared database any phone writes to, so every field gets a safe default. */
 const fromDoc = (doc: Document): Item & { serverAt: number } => ({
   id: String(doc._id),
-  kind: doc.kind,
-  title: doc.title ?? '',
-  body: doc.body ?? '',
+  kind: doc.kind === 'aviso' ? 'aviso' : 'nota',
+  title: String(doc.title ?? ''),
+  body: String(doc.body ?? ''),
   color: doc.color ?? 'default',
   pinned: !!doc.pinned,
-  createdAt: new Date(doc.createdAt).getTime(),
-  updatedAt: new Date(doc.updatedAt).getTime(),
-  author: doc.author,
+  createdAt: ms(doc.createdAt) ?? 0,
+  updatedAt: ms(doc.updatedAt) ?? ms(doc.createdAt) ?? 0,
+  author: typeof doc.author?.name === 'string' ? doc.author : UNKNOWN_AUTHOR,
   editor: doc.editor ?? undefined,
   deleted: !!doc.deleted,
   dueAt: ms(doc.dueAt),
   done: !!doc.done,
   doneAt: ms(doc.doneAt),
   doneBy: doc.doneBy ?? null,
-  serverAt: new Date(doc.serverAt).getTime(),
+  serverAt: ms(doc.serverAt) ?? 0,
 });
 
 let running: Promise<RemoteEvent[]> | null = null;
@@ -206,22 +214,29 @@ async function doSync(): Promise<RemoteEvent[]> {
     setStatus('offline');
     return [];
   }
-  setStatus('syncing');
+  const pending = Object.entries(state.outbox);
+  // "Sincronizando" only while this phone has something to send; silent pulls don't flicker the badge.
+  if (pending.length) setStatus('syncing');
   try {
     const client = getClient();
 
-    const pending = Object.entries(state.outbox);
     const toPush = pending.map(([id]) => state.items.find((i) => i.id === id)).filter((i): i is Item => !!i);
+    let changed = false;
     if (toPush.length) {
-      await client.command(MONGO.db, {
+      const res = await client.command(MONGO.db, {
         update: COLLECTION,
         updates: toPush.map((item) => ({ q: { _id: item.id }, u: [{ $set: toDoc(item) }], upsert: true })),
         ordered: false,
       });
-      // Only clear entries that were not edited again while the push was in flight.
+      // Unordered writes report per-document failures without failing the command; keep those queued.
+      const failed = new Set(
+        ((res.writeErrors as { index: number }[] | undefined) ?? []).map((w) => toPush[w.index]?.id),
+      );
+      // Only clear entries that pushed fine and were not edited again while the push was in flight.
       const outbox = { ...state.outbox };
-      for (const [id, version] of pending) if (outbox[id] === version) delete outbox[id];
+      for (const [id, version] of pending) if (!failed.has(id) && outbox[id] === version) delete outbox[id];
       state.outbox = outbox;
+      changed = true;
     }
 
     const docs = await client.find(
@@ -232,6 +247,8 @@ async function doSync(): Promise<RemoteEvent[]> {
     );
 
     const me = getIdentity()?.deviceId;
+    // The very first pull brings everything that already exists: that is history, not news.
+    const firstSync = state.cursor === 0;
     const byId = new Map(state.items.map((i) => [i.id, i]));
     const events: RemoteEvent[] = [];
     let cursor = state.cursor;
@@ -240,7 +257,9 @@ async function doSync(): Promise<RemoteEvent[]> {
       cursor = Math.max(cursor, serverAt);
       if (state.outbox[remote.id]) continue; // local edit still pending wins until pushed
       const local = byId.get(remote.id);
-      if (!remote.deleted) {
+      if (local && local.updatedAt === remote.updatedAt && !!local.deleted === remote.deleted) continue;
+      changed = true;
+      if (!remote.deleted && !firstSync) {
         if (!local && remote.author?.deviceId !== me) events.push({ type: 'created', item: remote });
         else if (local && !local.done && remote.done && remote.doneBy?.deviceId !== me)
           events.push({ type: 'completed', item: remote });
@@ -248,11 +267,15 @@ async function doSync(): Promise<RemoteEvent[]> {
       byId.set(remote.id, remote);
     }
 
-    state.items = [...byId.values()];
     state.cursor = cursor;
-    persist();
+    if (changed) {
+      state.items = [...byId.values()];
+      persist();
+      emit();
+    } else {
+      Storage.setItemSync(KEYS.cursor, JSON.stringify(state.cursor));
+    }
     setStatus('idle');
-    emit();
     return events;
   } catch (e) {
     console.warn('Falha ao sincronizar', e);

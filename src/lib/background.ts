@@ -4,7 +4,6 @@ import * as TaskManager from 'expo-task-manager';
 import { AppState, Platform } from 'react-native';
 
 import { CHANNEL_ID, watchDeadlines } from './deadlines';
-import { closeClient } from './remote';
 import { sync, type RemoteEvent } from './repo';
 
 const TASK = 'appavisos-sync';
@@ -28,9 +27,8 @@ TaskManager.defineTask(TASK, async () => {
     return BackgroundTask.BackgroundTaskResult.Success;
   } catch {
     return BackgroundTask.BackgroundTaskResult.Failed;
-  } finally {
-    closeClient();
   }
+  // The socket stays open: the live service may share this runtime, and Android reclaims idle processes anyway.
 });
 
 export async function setupBackground(): Promise<void> {

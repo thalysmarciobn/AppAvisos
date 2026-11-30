@@ -18,6 +18,7 @@ import { Background, Glass, GradientButton, type IconName } from '@/components/G
 import { ActionSheet, type SheetAction } from '@/components/ActionSheet';
 import { ItemCard } from '@/components/ItemCard';
 import { PressableScale, Segmented, SPRING } from '@/components/motion';
+import { fixBattery, fixNotifications, useAlertHealth, type AlertHealth } from '@/lib/health';
 import { getIdentity } from '@/lib/identity';
 import type { SyncStatus } from '@/lib/repo';
 import { useNow, useStore } from '@/lib/store';
@@ -51,6 +52,7 @@ export default function HomeScreen() {
   const [showDone, setShowDone] = useState(false);
   const [sheetFor, setSheetFor] = useState<Item | null>(null);
   const now = useNow();
+  const health = useAlertHealth();
 
   const rows = useMemo<Row[]>(() => {
     const q = query.trim().toLowerCase();
@@ -71,7 +73,7 @@ export default function HomeScreen() {
     const rest = open.filter((i) => !i.pinned);
     const overdue = rest.filter((i) => i.kind === 'aviso' && avisoStatus(i, now) === 'overdue').sort(byDue);
     const pending = rest.filter((i) => i.kind === 'aviso' && avisoStatus(i, now) === 'pending').sort(byDue);
-    const notas = rest.filter((i) => i.kind === 'nota').sort((a, b) => b.updatedAt - a.updatedAt);
+    const notas = rest.filter((i) => i.kind === 'nota').sort((a, b) => b.createdAt - a.createdAt);
     const done = visible
       .filter((i) => i.kind === 'aviso' && i.done)
       .sort((a, b) => (b.doneAt ?? 0) - (a.doneAt ?? 0));
@@ -165,6 +167,7 @@ export default function HomeScreen() {
           <SyncBadge status={status} />
         </View>
       </View>
+      {health && <HealthBanner health={health} />}
       <Glass strong style={styles.search}>
         <Ionicons name="search" size={18} color={theme.muted} />
         <TextInput
@@ -266,6 +269,42 @@ export default function HomeScreen() {
         onClose={() => setSheetFor(null)}
       />
     </View>
+  );
+}
+
+/** Shown only when this phone would miss alerts; each row fixes one cause. */
+function HealthBanner({ health }: { health: AlertHealth }) {
+  const problems = [
+    !health.notifications && {
+      key: 'n',
+      text: 'Notificações desativadas: você não vai ser avisado de nada.',
+      action: 'Ativar',
+      onPress: fixNotifications,
+    },
+    !health.battery && {
+      key: 'b',
+      text: 'Economia de bateria pode atrasar ou cortar os avisos.',
+      action: 'Liberar',
+      onPress: fixBattery,
+    },
+  ].filter(Boolean) as { key: string; text: string; action: string; onPress: () => Promise<void> }[];
+  if (!problems.length) return null;
+  return (
+    <Animated.View entering={FadeIn.duration(250)} exiting={FadeOut.duration(200)}>
+      <Glass strong style={styles.health}>
+        {problems.map((p) => (
+          <View key={p.key} style={styles.healthRow}>
+            <Ionicons name="warning-outline" size={18} color={theme.danger} />
+            <Text style={styles.healthText}>{p.text}</Text>
+            <PressableScale onPress={() => void p.onPress().catch(() => {})} scaleTo={0.94}>
+              <View style={styles.healthButton}>
+                <Text style={styles.healthButtonText}>{p.action}</Text>
+              </View>
+            </PressableScale>
+          </View>
+        ))}
+      </Glass>
+    </Animated.View>
   );
 }
 
@@ -397,6 +436,16 @@ const styles = StyleSheet.create({
     marginLeft: 4,
   },
   sectionTitle: { fontFamily: font.bold, fontSize: 11, letterSpacing: 1.4, color: theme.muted },
+  health: { padding: 14, gap: 12, borderColor: 'rgba(229, 72, 77, 0.35)' },
+  healthRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  healthText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: theme.text },
+  healthButton: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: 'rgba(229, 72, 77, 0.12)',
+  },
+  healthButtonText: { fontFamily: font.bold, fontSize: 13, color: theme.danger },
   subtitleDanger: { color: theme.danger, fontFamily: font.semibold },
   headerSide: { alignItems: 'flex-end', gap: 8 },
   me: {

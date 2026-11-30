@@ -19,7 +19,8 @@
       "predictiveBackGestureEnabled": false,
       "package": "app.raids.avisos",
       "permissions": [
-        "android.permission.USE_EXACT_ALARM"
+        "android.permission.USE_EXACT_ALARM",
+        "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
       ]
     },
     "web": {

@@ -37,7 +37,7 @@ type Store = {
   items: Item[];
   status: SyncStatus;
   getItem: (id: string) => Item | undefined;
-  saveItem: (id: string | undefined, draft: ItemDraft) => Item;
+  saveItem: (id: string | undefined, draft: ItemDraft) => Item | null;
   deleteItem: (id: string) => void;
   setDone: (id: string, done: boolean) => void;
   setPinned: (id: string, pinned: boolean) => void;

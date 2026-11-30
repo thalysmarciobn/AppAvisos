@@ -49,7 +49,11 @@ export default function EditorScreen() {
   const params = useLocalSearchParams<{ id?: string; kind?: ItemKind }>();
   const { getItem, saveItem, deleteItem, setDone } = useStore();
   const now = useNow();
-  const existing = params.id ? getItem(params.id) : undefined;
+  // Saves always target the id the screen was opened with: if the item disappears (deleted on
+  // another phone) the save is refused instead of creating a copy.
+  const itemId = params.id;
+  const existing = itemId ? getItem(itemId) : undefined;
+  const gone = !!itemId && !existing;
 
   const [draft, setDraft] = useState<ItemDraft>(() =>
     existing
@@ -85,13 +89,12 @@ export default function EditorScreen() {
   useEffect(() => {
     saveRef.current = saveItem;
   }, [saveItem]);
-  const existingId = existing?.id;
   useEffect(
     () => () => {
       if (skipAutoSave.current || !dirty.current || isEmpty(draftRef.current)) return;
-      saveRef.current(existingId, draftRef.current);
+      saveRef.current(itemId, draftRef.current);
     },
-    [existingId],
+    [itemId],
   );
 
   const save = () => {
@@ -100,7 +103,7 @@ export default function EditorScreen() {
       return;
     }
     skipAutoSave.current = true;
-    saveItem(existing?.id, draft);
+    saveItem(itemId, draft);
     router.back();
   };
 
@@ -148,11 +151,12 @@ export default function EditorScreen() {
     });
   };
 
-  const status = existing && existing.kind === 'aviso' ? avisoStatus(existing, now) : null;
+  // Status belongs to a saved aviso; switching the draft to nota hides it (saving clears it).
+  const status = existing && draft.kind === 'aviso' ? avisoStatus(existing, now) : null;
 
   // Focus a new item's title only after the screen transition, so the keyboard doesn't fight the animation.
   const titleRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const isNew = !existing;
+  const isNew = !itemId;
   useEffect(() => {
     if (!isNew) return;
     const t = setTimeout(() => titleRef.current?.focus(), 380);
@@ -161,13 +165,31 @@ export default function EditorScreen() {
 
   const tint = draft.color === 'default' ? undefined : theme.notes[draft.color];
 
+  if (gone) {
+    return (
+      <View style={styles.flex}>
+        <Background />
+        <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
+          <GlassButton icon="chevron-back" label="Voltar" onPress={() => router.back()} />
+        </View>
+        <View style={styles.gone}>
+          <Ionicons name="trash-outline" size={40} color={theme.muted} />
+          <Text style={styles.goneTitle}>Este item foi excluído</Text>
+          <Text style={styles.goneText}>
+            Alguém o removeu em outro celular. Suas alterações não foram salvas.
+          </Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <KeyboardAvoidingView style={styles.flex} behavior="height">
       <Background />
       <View style={[styles.header, { paddingTop: insets.top + 10 }]}>
         <GlassButton icon="chevron-back" label="Voltar" onPress={() => router.back()} />
         <Text style={styles.headerTitle} numberOfLines={1}>
-          {existing ? '' : draft.kind === 'aviso' ? 'Novo aviso' : 'Nova nota'}
+          {itemId ? '' : draft.kind === 'aviso' ? 'Novo aviso' : 'Nova nota'}
         </Text>
         <GlassButton
           icon={draft.pinned ? 'pin' : 'pin-outline'}
@@ -267,7 +289,7 @@ export default function EditorScreen() {
                 <PressableScale
                   onPress={() => {
                     // Keep any unsaved edits, then close the aviso; the unmount must not save again.
-                    if (dirty.current && !isEmpty(draftRef.current)) saveItem(existing.id, draftRef.current);
+                    if (dirty.current && !isEmpty(draftRef.current)) saveItem(itemId, draftRef.current);
                     skipAutoSave.current = true;
                     setDone(existing.id, true);
                     router.back();
@@ -325,7 +347,8 @@ export default function EditorScreen() {
 
         {existing && (
           <Text style={styles.stamp}>
-            Criado por {existing.author.name} ({existing.author.model}){' '}
+            Criado por {existing.author.name}
+            {existing.author.model ? ` (${existing.author.model})` : ''}{' '}
             {formatStamp(existing.createdAt).toLowerCase()}
             {existing.updatedAt - existing.createdAt > 60_000
               ? `\nEditado${existing.editor ? ` por ${existing.editor.name}` : ''} ${formatStamp(existing.updatedAt).toLowerCase()}`
@@ -342,6 +365,9 @@ const styles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, paddingBottom: 10 },
   headerTitle: { flex: 1, fontFamily: font.bold, fontSize: 18, color: theme.text },
   content: { padding: 18, gap: 14, flexGrow: 1 },
+  gone: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 10, paddingHorizontal: 32 },
+  goneTitle: { fontFamily: font.bold, fontSize: 18, color: theme.text },
+  goneText: { fontFamily: font.regular, fontSize: 14, color: theme.muted, textAlign: 'center' },
   kindHint: { fontFamily: font.medium, fontSize: 12, color: theme.muted, marginTop: -6, marginLeft: 6 },
   panel: { padding: 16, gap: 12 },
   statusPanel: { gap: 10 },

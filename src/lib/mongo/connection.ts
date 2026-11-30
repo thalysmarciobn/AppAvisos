@@ -69,7 +69,8 @@ export class Connection {
         resolve: (doc) => {
           clearTimeout(timer);
           if (doc.ok === 1) resolve(doc);
-          else reject(new MongoError(String(doc.errmsg ?? 'Erro no servidor'), doc.code as number | undefined));
+          else
+            reject(new MongoError(String(doc.errmsg ?? 'Erro no servidor'), doc.code as number | undefined));
         },
         reject: (err) => {
           clearTimeout(timer);

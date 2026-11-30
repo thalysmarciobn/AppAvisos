@@ -16,17 +16,23 @@ import { getIdentity } from '@/lib/identity';
 import { StoreProvider } from '@/lib/store';
 import { theme } from '@/lib/theme';
 
-/** Tapping a "new item" notification opens that item. */
-function useOpenItemFromNotification() {
+/**
+ * Tapping a notification opens its item. Waits until the navigator is mounted (`ready`), and
+ * clears the stored "last response" once handled, or every later launch would reopen it.
+ */
+function useOpenItemFromNotification(ready: boolean) {
   useEffect(() => {
+    if (!ready) return;
     const open = (response: Notifications.NotificationResponse | null) => {
-      const itemId = response?.notification.request.content.data?.itemId;
+      if (!response) return;
+      Notifications.clearLastNotificationResponseAsync().catch(() => {});
+      const itemId = response.notification.request.content.data?.itemId;
       if (typeof itemId === 'string') router.push({ pathname: '/editor', params: { id: itemId } });
     };
     Notifications.getLastNotificationResponseAsync().then(open);
     const sub = Notifications.addNotificationResponseReceivedListener(open);
     return () => sub.remove();
-  }, []);
+  }, [ready]);
 }
 
 export default function RootLayout() {
@@ -42,7 +48,7 @@ export default function RootLayout() {
     // First launch does this from the welcome screen, after the person picks a name.
     if (getIdentity()) setupBackground().catch((e) => console.warn('Falha ao configurar notificações', e));
   }, []);
-  useOpenItemFromNotification();
+  useOpenItemFromNotification(fontsLoaded);
 
   return (
     <StoreProvider>
